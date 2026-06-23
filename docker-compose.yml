@@ -1,0 +1,78 @@
+services:
+  model:
+    build: ./model
+    environment:
+      - MODEL_REPO=${MODEL_REPO:-Qwen/Qwen3-4B-GGUF}
+      - MODEL_FILE=${MODEL_FILE:-Qwen3-4B-Q4_K_M.gguf}
+      - HF_HOME=/root/.cache/huggingface
+    ports:
+      - "8000:8000"
+    volumes:
+      # Cache the model weights between runs to avoid re-downloading.
+      - hf-cache:/root/.cache/huggingface
+    # Uncomment if you have an NVIDIA GPU + nvidia-container-toolkit:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  mysql:
+    image: mysql:8
+    container_name: mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: 12345678
+      MYSQL_USER: user
+      MYSQL_DATABASE: ai-stack
+      MYSQL_PASSWORD: 12345678
+    ports:
+      # 3308 (host) -> 3306 (container) so it doesn't collide with a MySQL already installed on the machine.
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      # api waits for the DB to be "healthy" before starting (see depends_on below).
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p12345678"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: ./api
+    environment:
+      - PORT=4000
+      - MODEL_URL=http://model:8000
+      - CORS_ORIGIN=*
+      # Connect to the "mysql" service on the same compose network (internal port 3306).
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_USER=user
+      - DB_PASSWORD=12345678
+      - DB_DATABASE=ai-stack
+      # Cloud model API keys — read from the host shell/.env (leave blank if unused).
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    ports:
+      - "4000:4000"
+    depends_on:
+      model:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    environment:
+      - API_URL=http://api:4000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  hf-cache:
+  mysql_data:
